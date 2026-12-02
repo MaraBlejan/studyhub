@@ -1,0 +1,119 @@
+services:
+  traefik:
+    image: traefik:v3.8
+    command:
+      - "--api.dashboard=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "80:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dashboard.rule=Host(`traefik.studyhub.localhost`)"
+      - "traefik.http.routers.dashboard.service=api@internal"
+      - "traefik.http.routers.dashboard.entrypoints=web"
+    networks:
+      - studyhub_network
+
+  frontend:
+    build:
+      context: ./docker/frontend
+      dockerfile: Dockerfile
+    tty: true
+    stdin_open: true
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.frontend.rule=Host(`studyhub.localhost`)"
+      - "traefik.http.services.frontend.loadbalancer.server.port=5173"
+    volumes:
+      - ./frontend:/app
+    networks:
+      - studyhub_network
+    depends_on:
+      - backend
+
+  backend:
+    build:
+      context: ./docker/backend
+      dockerfile: Dockerfile
+    tty: true
+    stdin_open: true
+    environment:
+      - SERVER_NAME=api.studyhub.localhost
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.backend.rule=Host(`api.studyhub.localhost`)"
+      - "traefik.http.services.backend.loadbalancer.server.port=80"
+    volumes:
+      - ./backend:/app
+      - ./docker/backend/Caddyfile:/etc/frankenphp/Caddyfile
+    networks:
+      - studyhub_network
+    depends_on:
+      - postgres
+      - redis
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - studyhub_network
+
+  redis:
+    image: redis:8.10-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - studyhub_network
+
+  mailpit:
+    image: axllent/mailpit:v1.34
+    environment:
+      - MP_MAX_MESSAGES=1000
+      - MP_DATABASE=/data/mailpit.db
+    volumes:
+      - mailpit_data:/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.mailpit.rule=Host(`mailpit.studyhub.localhost`)"
+      - "traefik.http.services.mailpit.loadbalancer.server.port=8025"
+    networks:
+      - studyhub_network
+
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    volumes:
+      - rustfs_data:/data
+    environment:
+      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY}
+      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.rustfs.rule=Host(`rustfs.studyhub.localhost`)"
+      - "traefik.http.services.rustfs.loadbalancer.server.port=9001"
+    networks:
+      - studyhub_network
+
+volumes:
+  postgres_data:
+  redis_data:
+  mailpit_data:
+  rustfs_data:
+
+networks:
+  studyhub_network:
+    driver: bridge
